@@ -1,10 +1,10 @@
-# Trystero P2P Torrent Chat
+#  P2P  Chat
 
 A decentralized, peer-to-peer chat application built with Trystero that leverages torrent technology for secure and private messaging.
 
 ## Overview
 
-Trystero P2P Torrent Chat is a browser-based application that enables direct, encrypted communication between peers without requiring a central server. By utilizing peer-to-peer technology and torrent-based data transfer, it ensures privacy, security, and independence from centralized infrastructure.
+P2P Torrent Chat is a browser-based application that enables direct, encrypted communication between peers without requiring a central server. By utilizing peer-to-peer technology and torrent-based data transfer, it ensures privacy, security, and independence from centralized infrastructure.
 
 ## Features
 
