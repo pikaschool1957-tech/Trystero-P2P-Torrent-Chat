@@ -3,16 +3,16 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>PeerJS Daily Room Chat</title>
+  <title>PeerJS Daily Room Chat + Exact File Transfer</title>
   <style>
     body {
       font-family: system-ui, -apple-system, sans-serif;
-      max-width: 600px;
+      max-width: 680px;
       margin: 20px auto;
       padding: 0 20px;
       background-color: #f5f5f5;
     }
-    h2 { color: #333; }
+    h2 { color: #333; margin-bottom: 10px; }
     .panel {
       background: white;
       border: 1px solid #ccc;
@@ -20,6 +20,7 @@
       padding: 12px;
       margin-bottom: 10px;
       font-size: 0.95rem;
+      line-height: 1.5;
     }
     #chat-box {
       height: 360px;
@@ -37,8 +38,9 @@
       border-radius: 6px;
       background: #e9e9eb;
       width: fit-content;
-      max-width: 80%;
+      max-width: 85%;
       word-break: break-word;
+      white-space: pre-wrap;
     }
     .system {
       background: none;
@@ -54,13 +56,34 @@
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-size: 0.85em;
     }
-    #input-area { display: flex; gap: 10px; }
-    input {
+    .file-link {
+      display: inline-block;
+      margin-top: 6px;
+      padding: 6px 10px;
+      background: #007aff;
+      color: white;
+      text-decoration: none;
+      border-radius: 4px;
+      font-size: 0.9rem;
+    }
+    #input-area, #file-area {
+      display: flex;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+    input[type="text"] {
       flex-grow: 1;
       padding: 10px;
       border: 1px solid #ccc;
       border-radius: 4px;
       font-size: 1rem;
+    }
+    input[type="file"] {
+      flex-grow: 1;
+      background: white;
+      padding: 8px;
+      border: 1px solid #ccc;
+      border-radius: 4px;
     }
     button {
       padding: 10px 18px;
@@ -101,6 +124,11 @@
     <button id="send-btn" disabled>Send</button>
   </div>
 
+  <div id="file-area">
+    <input type="file" id="file-input" disabled>
+    <button id="send-file-btn" disabled>Send File</button>
+  </div>
+
   <script>
     const RETRY_DELAY_MS = 5 * 60 * 1000; // 5 minutes
     const PEERJS_CDNS = [
@@ -114,6 +142,8 @@
     const chatBox = document.getElementById('chat-box');
     const msgInput = document.getElementById('msg-input');
     const sendBtn = document.getElementById('send-btn');
+    const fileInput = document.getElementById('file-input');
+    const sendFileBtn = document.getElementById('send-file-btn');
 
     function getDailyRoomId() {
       const now = new Date();
@@ -148,6 +178,42 @@
       chatBox.scrollTop = chatBox.scrollHeight;
     }
 
+    function countEol(bytes) {
+      let cr = 0;
+      let lf = 0;
+      for (let i = 0; i < bytes.length; i++) {
+        if (bytes[i] === 13) cr++;
+        else if (bytes[i] === 10) lf++;
+      }
+      return { cr, lf };
+    }
+
+    function appendFileDownload(name, mime, bytes, expectedSize, eolSent) {
+      const eolGot = countEol(bytes);
+      const blob = new Blob([bytes], { type: mime || 'application/octet-stream' });
+      const url = URL.createObjectURL(blob);
+
+      const div = document.createElement('div');
+      div.classList.add('message');
+
+      const info = document.createElement('div');
+      const eolNote = eolSent
+        ? ` | EOL sent CR:${eolSent.cr}/LF:${eolSent.lf}, got CR:${eolGot.cr}/LF:${eolGot.lf}`
+        : ` | EOL got CR:${eolGot.cr}/LF:${eolGot.lf}`;
+      info.textContent = `File: ${name} (${bytes.length}/${expectedSize} bytes${eolNote})`;
+
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = name;
+      link.className = 'file-link';
+      link.textContent = `Download ${name}`;
+
+      div.appendChild(info);
+      div.appendChild(link);
+      chatBox.appendChild(div);
+      chatBox.scrollTop = chatBox.scrollHeight;
+    }
+
     function clearTimers() {
       clearTimeout(hostRetryTimer);
       clearTimeout(guestRetryTimer);
@@ -178,6 +244,15 @@
       throw new Error('All PeerJS CDNs failed');
     }
 
+    function toUint8Array(data) {
+      if (data instanceof Uint8Array) return data;
+      if (data instanceof ArrayBuffer) return new Uint8Array(data);
+      if (ArrayBuffer.isView(data)) {
+        return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+      }
+      return new Uint8Array(data);
+    }
+
     function attachConnection(conn, role) {
       if (connected && activeConn && activeConn.open) return;
       activeConn = conn;
@@ -189,11 +264,36 @@
         appendMessage(`Connected via ${baseRoomId} (${role}).`, 'system');
         msgInput.disabled = false;
         sendBtn.disabled = false;
+        fileInput.disabled = false;
+        sendFileBtn.disabled = false;
         msgInput.placeholder = 'Type a message...';
       });
 
-      conn.on('data', (data) => {
-        appendMessage(`Peer: ${data}`);
+      conn.on('data', (payload) => {
+        if (payload && typeof payload === 'object' && payload.type === 'file-meta') {
+          const bytes = toUint8Array(payload.bytes);
+          appendFileDownload(
+            payload.name,
+            payload.mime,
+            bytes,
+            payload.size,
+            payload.eol
+          );
+          return;
+        }
+
+        if (payload instanceof ArrayBuffer || ArrayBuffer.isView(payload)) {
+          const bytes = toUint8Array(payload);
+          appendFileDownload('received.bin', 'application/octet-stream', bytes, bytes.length, null);
+          return;
+        }
+
+        if (payload && typeof payload === 'object' && payload.type === 'chat') {
+          appendMessage(`Peer: ${payload.text}`);
+          return;
+        }
+
+        appendMessage(`Peer: ${String(payload)}`);
       });
 
       conn.on('close', () => {
@@ -201,6 +301,8 @@
         activeConn = null;
         msgInput.disabled = true;
         sendBtn.disabled = true;
+        fileInput.disabled = true;
+        sendFileBtn.disabled = true;
         setStatus('disconnected - retrying in 5m');
         appendMessage('Connection closed. Retrying host and client in 5 minutes...', 'system');
         scheduleHostRetry('close');
@@ -315,7 +417,6 @@
           startGuestDialer();
           scheduleHostRetry('unavailable-id');
         } else {
-          // Signaling drop (network / server-error): retry host AND keep client loop alive
           scheduleHostRetry(type);
           startGuestDialer();
         }
@@ -325,15 +426,40 @@
     function sendMessage() {
       const text = msgInput.value.trim();
       if (!text || !activeConn || !activeConn.open) return;
-      activeConn.send(text);
+      activeConn.send({ type: 'chat', text });
       appendMessage(`You: ${text}`);
       msgInput.value = '';
+    }
+
+    async function sendSelectedFile() {
+      const file = fileInput.files?.[0];
+      if (!file || !activeConn || !activeConn.open) return;
+
+      const buffer = await file.arrayBuffer();
+      const bytes = new Uint8Array(buffer);
+      const eol = countEol(bytes);
+
+      activeConn.send({
+        type: 'file-meta',
+        name: file.name,
+        mime: file.type || 'application/octet-stream',
+        size: file.size,
+        eol,
+        bytes: buffer,
+      });
+
+      appendMessage(
+        `Sent file: ${file.name} (${bytes.length} bytes, CR:${eol.cr}/LF:${eol.lf})`,
+        'system'
+      );
+      fileInput.value = '';
     }
 
     sendBtn.addEventListener('click', sendMessage);
     msgInput.addEventListener('keypress', (e) => {
       if (e.key === 'Enter') sendMessage();
     });
+    sendFileBtn.addEventListener('click', sendSelectedFile);
 
     (async () => {
       try {
