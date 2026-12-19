@@ -1,475 +1,52 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" dir="ltr">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>PeerJS Daily Room Chat + Exact File Transfer</title>
-  <style>
-    body {
-      font-family: system-ui, -apple-system, sans-serif;
-      max-width: 680px;
-      margin: 20px auto;
-      padding: 0 20px;
-      background-color: #f5f5f5;
-    }
-    h2 { color: #333; margin-bottom: 10px; }
-    .panel {
-      background: white;
-      border: 1px solid #ccc;
-      border-radius: 8px;
-      padding: 12px;
-      margin-bottom: 10px;
-      font-size: 0.95rem;
-      line-height: 1.5;
-    }
-    #chat-box {
-      height: 360px;
-      border: 1px solid #ccc;
-      background: white;
-      overflow-y: auto;
-      padding: 15px;
-      margin-bottom: 10px;
-      border-radius: 8px;
-      box-shadow: inset 0 1px 3px rgba(0,0,0,0.1);
-    }
-    .message {
-      margin-bottom: 10px;
-      padding: 8px 12px;
-      border-radius: 6px;
-      background: #e9e9eb;
-      width: fit-content;
-      max-width: 85%;
-      word-break: break-word;
-      white-space: pre-wrap;
-    }
-    .system {
-      background: none;
-      color: #555;
-      font-style: italic;
-      font-size: 0.9em;
-      max-width: 100%;
-    }
-    .error {
-      background: #ffe5e5;
-      color: #9b1c1c;
-      max-width: 100%;
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 0.85em;
-    }
-    .file-link {
-      display: inline-block;
-      margin-top: 6px;
-      padding: 6px 10px;
-      background: #007aff;
-      color: white;
-      text-decoration: none;
-      border-radius: 4px;
-      font-size: 0.9rem;
-    }
-    #input-area, #file-area {
-      display: flex;
-      gap: 10px;
-      margin-bottom: 10px;
-    }
-    input[type="text"] {
-      flex-grow: 1;
-      padding: 10px;
-      border: 1px solid #ccc;
-      border-radius: 4px;
-      font-size: 1rem;
-    }
-    input[type="file"] {
-      flex-grow: 1;
-      background: white;
-      padding: 8px;
-      border: 1px solid #ccc;
-      border-radius: 4px;
-    }
-    button {
-      padding: 10px 18px;
-      background: #007aff;
-      color: white;
-      border: 0;
-      border-radius: 4px;
-      cursor: pointer;
-      font-size: 1rem;
-    }
-    button:hover:not(:disabled) { background: #0056b3; }
-    button:disabled, input:disabled {
-      background: #e0e0e0;
-      cursor: not-allowed;
-    }
-    code {
-      background: #f0f0f0;
-      padding: 2px 6px;
-      border-radius: 4px;
-    }
-  </style>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Decentralized P2P Chat</title>
+  <link rel="stylesheet" href="style.css" />
 </head>
 <body>
+  <div class="app-container">
+    <header class="chat-header">
+      <div class="room-info">
+        <h1>Room: <span id="room-name">general</span></h1>
+        <span class="badge" id="users-count">Online: 1</span>
+      </div>
+      <div class="header-actions">
+        <button id="copy-link-btn" type="button" title="Copy room link">Share Room</button>
+        <button id="theme-toggle-btn" type="button" title="Toggle theme">Theme</button>
+      </div>
+    </header>
 
-  <h2>PeerJS Daily Room Chat</h2>
+    <div id="debug-bar" class="debug-bar">Debug: initializing...</div>
 
-  <div class="panel">
-    <div>Daily Room ID: <code id="room-id">...</code></div>
-    <div>Status: <code id="status-text">initializing</code></div>
+    <div class="main-layout">
+      <aside class="sidebar">
+        <div class="my-profile">
+          <label for="username-input">Your Nickname:</label>
+          <input type="text" id="username-input" maxlength="20" />
+        </div>
+        <h3>Participants</h3>
+        <ul id="users-list"></ul>
+      </aside>
+
+      <main class="chat-area">
+        <div id="messages-container" class="messages"></div>
+        <form id="message-form" class="message-form">
+          <input
+            type="text"
+            id="message-input"
+            placeholder="Type a message..."
+            autocomplete="off"
+            required
+          />
+          <button type="submit">Send</button>
+        </form>
+      </main>
+    </div>
   </div>
 
-  <div id="chat-box">
-    <div class="message system">Starting daily PeerJS rendezvous...</div>
-  </div>
-
-  <div id="input-area">
-    <input type="text" id="msg-input" placeholder="Waiting for both sides to connect..." disabled>
-    <button id="send-btn" disabled>Send</button>
-  </div>
-
-  <div id="file-area">
-    <input type="file" id="file-input" disabled>
-    <button id="send-file-btn" disabled>Send File</button>
-  </div>
-
-  <script>
-    const RETRY_DELAY_MS = 5 * 60 * 1000; // 5 minutes
-    const PEERJS_CDNS = [
-      'https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js',
-      'https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.5/peerjs.min.js',
-      'https://unpkg.com/peerjs@1.5.5/dist/peerjs.min.js',
-    ];
-
-    const roomIdEl = document.getElementById('room-id');
-    const statusEl = document.getElementById('status-text');
-    const chatBox = document.getElementById('chat-box');
-    const msgInput = document.getElementById('msg-input');
-    const sendBtn = document.getElementById('send-btn');
-    const fileInput = document.getElementById('file-input');
-    const sendFileBtn = document.getElementById('send-file-btn');
-
-    function getDailyRoomId() {
-      const now = new Date();
-      const yyyy = now.getFullYear();
-      const mm = String(now.getMonth() + 1).padStart(2, '0');
-      const dd = String(now.getDate()).padStart(2, '0');
-      return `${yyyy}-${mm}-${dd}-fix`;
-    }
-
-    const baseRoomId = getDailyRoomId();
-    const guestId = `${baseRoomId}-peer-${Math.random().toString(36).slice(2, 7)}`;
-    roomIdEl.textContent = baseRoomId;
-
-    let hostPeer = null;
-    let guestPeer = null;
-    let activeConn = null;
-    let hostRetryTimer = null;
-    let guestRetryTimer = null;
-    let connected = false;
-
-    function setStatus(text) {
-      statusEl.textContent = text;
-    }
-
-    function appendMessage(text, type = 'normal') {
-      const div = document.createElement('div');
-      div.classList.add('message');
-      if (type === 'system') div.classList.add('system');
-      if (type === 'error') div.classList.add('error');
-      div.textContent = text;
-      chatBox.appendChild(div);
-      chatBox.scrollTop = chatBox.scrollHeight;
-    }
-
-    function countEol(bytes) {
-      let cr = 0;
-      let lf = 0;
-      for (let i = 0; i < bytes.length; i++) {
-        if (bytes[i] === 13) cr++;
-        else if (bytes[i] === 10) lf++;
-      }
-      return { cr, lf };
-    }
-
-    function appendFileDownload(name, mime, bytes, expectedSize, eolSent) {
-      const eolGot = countEol(bytes);
-      const blob = new Blob([bytes], { type: mime || 'application/octet-stream' });
-      const url = URL.createObjectURL(blob);
-
-      const div = document.createElement('div');
-      div.classList.add('message');
-
-      const info = document.createElement('div');
-      const eolNote = eolSent
-        ? ` | EOL sent CR:${eolSent.cr}/LF:${eolSent.lf}, got CR:${eolGot.cr}/LF:${eolGot.lf}`
-        : ` | EOL got CR:${eolGot.cr}/LF:${eolGot.lf}`;
-      info.textContent = `File: ${name} (${bytes.length}/${expectedSize} bytes${eolNote})`;
-
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = name;
-      link.className = 'file-link';
-      link.textContent = `Download ${name}`;
-
-      div.appendChild(info);
-      div.appendChild(link);
-      chatBox.appendChild(div);
-      chatBox.scrollTop = chatBox.scrollHeight;
-    }
-
-    function clearTimers() {
-      clearTimeout(hostRetryTimer);
-      clearTimeout(guestRetryTimer);
-      hostRetryTimer = null;
-      guestRetryTimer = null;
-    }
-
-    function loadScript(url) {
-      return new Promise((resolve, reject) => {
-        const script = document.createElement('script');
-        script.src = url;
-        script.async = true;
-        script.onload = () => resolve(url);
-        script.onerror = () => reject(new Error(`Failed to load ${url}`));
-        document.head.appendChild(script);
-      });
-    }
-
-    async function loadPeerJs() {
-      for (const url of PEERJS_CDNS) {
-        try {
-          await loadScript(url);
-          if (typeof window.Peer === 'function') return url;
-        } catch (err) {
-          appendMessage(`CDN failed: ${url}`, 'error');
-        }
-      }
-      throw new Error('All PeerJS CDNs failed');
-    }
-
-    function toUint8Array(data) {
-      if (data instanceof Uint8Array) return data;
-      if (data instanceof ArrayBuffer) return new Uint8Array(data);
-      if (ArrayBuffer.isView(data)) {
-        return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
-      }
-      return new Uint8Array(data);
-    }
-
-    function attachConnection(conn, role) {
-      if (connected && activeConn && activeConn.open) return;
-      activeConn = conn;
-
-      conn.on('open', () => {
-        connected = true;
-        clearTimers();
-        setStatus(`connected (${role})`);
-        appendMessage(`Connected via ${baseRoomId} (${role}).`, 'system');
-        msgInput.disabled = false;
-        sendBtn.disabled = false;
-        fileInput.disabled = false;
-        sendFileBtn.disabled = false;
-        msgInput.placeholder = 'Type a message...';
-      });
-
-      conn.on('data', (payload) => {
-        if (payload && typeof payload === 'object' && payload.type === 'file-meta') {
-          const bytes = toUint8Array(payload.bytes);
-          appendFileDownload(
-            payload.name,
-            payload.mime,
-            bytes,
-            payload.size,
-            payload.eol
-          );
-          return;
-        }
-
-        if (payload instanceof ArrayBuffer || ArrayBuffer.isView(payload)) {
-          const bytes = toUint8Array(payload);
-          appendFileDownload('received.bin', 'application/octet-stream', bytes, bytes.length, null);
-          return;
-        }
-
-        if (payload && typeof payload === 'object' && payload.type === 'chat') {
-          appendMessage(`Peer: ${payload.text}`);
-          return;
-        }
-
-        appendMessage(`Peer: ${String(payload)}`);
-      });
-
-      conn.on('close', () => {
-        connected = false;
-        activeConn = null;
-        msgInput.disabled = true;
-        sendBtn.disabled = true;
-        fileInput.disabled = true;
-        sendFileBtn.disabled = true;
-        setStatus('disconnected - retrying in 5m');
-        appendMessage('Connection closed. Retrying host and client in 5 minutes...', 'system');
-        scheduleHostRetry('close');
-        scheduleGuestRetry('close');
-      });
-
-      conn.on('error', (err) => {
-        appendMessage(`Conn error: ${err?.message || err}`, 'error');
-      });
-    }
-
-    function scheduleHostRetry(reason) {
-      if (connected) return;
-      clearTimeout(hostRetryTimer);
-      const mins = (RETRY_DELAY_MS / 60000).toFixed(0);
-      setStatus(`host retry in ${mins}m (${reason})`);
-      appendMessage(`Host retry in ${mins} minutes (${reason})...`, 'system');
-      hostRetryTimer = setTimeout(() => {
-        claimOrJoinRoom();
-      }, RETRY_DELAY_MS);
-    }
-
-    function scheduleGuestRetry(reason) {
-      if (connected) return;
-      clearTimeout(guestRetryTimer);
-      const mins = (RETRY_DELAY_MS / 60000).toFixed(0);
-      setStatus(`client retry in ${mins}m (${reason})`);
-      appendMessage(`Client retry in ${mins} minutes (${reason})...`, 'system');
-      guestRetryTimer = setTimeout(() => {
-        startGuestDialer();
-      }, RETRY_DELAY_MS);
-    }
-
-    function startGuestDialer() {
-      if (connected) return;
-      clearTimeout(guestRetryTimer);
-
-      if (guestPeer && !guestPeer.destroyed) {
-        if (guestPeer.disconnected) {
-          setStatus('client reconnecting');
-          guestPeer.reconnect();
-          return;
-        }
-        const conn = guestPeer.connect(baseRoomId, { reliable: true });
-        attachConnection(conn, 'guest->host');
-        return;
-      }
-
-      setStatus('client connecting');
-      appendMessage(`Trying client connection to ${baseRoomId}...`, 'system');
-      guestPeer = new window.Peer(guestId);
-
-      guestPeer.on('open', () => {
-        const conn = guestPeer.connect(baseRoomId, { reliable: true });
-        attachConnection(conn, 'guest->host');
-      });
-
-      guestPeer.on('disconnected', () => {
-        if (!connected) scheduleGuestRetry('client-disconnected');
-      });
-
-      guestPeer.on('error', (err) => {
-        const type = err?.type || 'err';
-        appendMessage(`Guest error (${type}): ${err?.message || err}`, 'error');
-        if (type === 'unavailable-id') {
-          guestPeer.destroy();
-          guestPeer = null;
-        }
-        scheduleGuestRetry(type);
-      });
-    }
-
-    function claimOrJoinRoom() {
-      if (connected) return;
-      clearTimeout(hostRetryTimer);
-
-      if (hostPeer && !hostPeer.destroyed && hostPeer.disconnected) {
-        setStatus('host reconnecting');
-        appendMessage(`Reconnecting host signaling for ${baseRoomId}...`, 'system');
-        hostPeer.reconnect();
-        return;
-      }
-
-      if (hostPeer) {
-        try { hostPeer.destroy(); } catch {}
-        hostPeer = null;
-      }
-
-      setStatus(`claiming ${baseRoomId}`);
-      appendMessage(`Trying to create/claim ID: ${baseRoomId}...`, 'system');
-      hostPeer = new window.Peer(baseRoomId);
-
-      hostPeer.on('open', (id) => {
-        setStatus(`hosting ${id}`);
-        appendMessage(`Claimed ${id}. Waiting for peer connection...`, 'system');
-      });
-
-      hostPeer.on('connection', (conn) => {
-        attachConnection(conn, 'host<-guest');
-      });
-
-      hostPeer.on('disconnected', () => {
-        if (!connected) scheduleHostRetry('host-disconnected');
-      });
-
-      hostPeer.on('error', (err) => {
-        const type = err?.type || 'unknown';
-        appendMessage(`Host error (${type}): ${err?.message || err}`, 'error');
-
-        if (type === 'unavailable-id') {
-          appendMessage(`ID ${baseRoomId} already exists. Starting client retry loop...`, 'system');
-          startGuestDialer();
-          scheduleHostRetry('unavailable-id');
-        } else {
-          scheduleHostRetry(type);
-          startGuestDialer();
-        }
-      });
-    }
-
-    function sendMessage() {
-      const text = msgInput.value.trim();
-      if (!text || !activeConn || !activeConn.open) return;
-      activeConn.send({ type: 'chat', text });
-      appendMessage(`You: ${text}`);
-      msgInput.value = '';
-    }
-
-    async function sendSelectedFile() {
-      const file = fileInput.files?.[0];
-      if (!file || !activeConn || !activeConn.open) return;
-
-      const buffer = await file.arrayBuffer();
-      const bytes = new Uint8Array(buffer);
-      const eol = countEol(bytes);
-
-      activeConn.send({
-        type: 'file-meta',
-        name: file.name,
-        mime: file.type || 'application/octet-stream',
-        size: file.size,
-        eol,
-        bytes: buffer,
-      });
-
-      appendMessage(
-        `Sent file: ${file.name} (${bytes.length} bytes, CR:${eol.cr}/LF:${eol.lf})`,
-        'system'
-      );
-      fileInput.value = '';
-    }
-
-    sendBtn.addEventListener('click', sendMessage);
-    msgInput.addEventListener('keypress', (e) => {
-      if (e.key === 'Enter') sendMessage();
-    });
-    sendFileBtn.addEventListener('click', sendSelectedFile);
-
-    (async () => {
-      try {
-        await loadPeerJs();
-        claimOrJoinRoom();
-      } catch (err) {
-        setStatus('failed');
-        appendMessage(err instanceof Error ? err.message : String(err), 'error');
-      }
-    })();
-  </script>
+  <script type="module" src="ui.js"></script>
 </body>
 </html>
